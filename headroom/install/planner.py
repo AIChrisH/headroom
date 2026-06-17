@@ -142,7 +142,7 @@ def build_manifest(
     if region:
         base_env["HEADROOM_REGION"] = region
     if not telemetry_enabled:
-        base_env["HEADROOM_TELEMETRY"] = "off"
+        base_env["HEADROOM_CLOUD_TELEMETRY"] = "off"
     if memory_enabled:
         base_env["HEADROOM_MEMORY_ENABLED"] = "1"
 

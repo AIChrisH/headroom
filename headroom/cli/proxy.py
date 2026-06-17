@@ -565,9 +565,28 @@ def _selected_context_tool() -> str:
     help="AWS profile name for Bedrock (default: use default credentials)",
 )
 @click.option(
-    "--no-telemetry",
+    "--no-cloud-telemetry",
+    "no_cloud_telemetry",
     is_flag=True,
-    help="Disable anonymous usage telemetry (env: HEADROOM_TELEMETRY=off)",
+    help="Disable cloud (Supabase) telemetry upload. Local telemetry unaffected. (env: HEADROOM_CLOUD_TELEMETRY=off)",
+)
+@click.option(
+    "--no-telemetry",
+    "no_telemetry_deprecated",
+    is_flag=True,
+    help="[deprecated] Use --no-cloud-telemetry instead.",
+)
+@click.option(
+    "--local-telemetry/--no-local-telemetry",
+    "local_telemetry",
+    default=None,
+    help="Enable/disable local telemetry file writing (env: HEADROOM_LOCAL_TELEMETRY=on/off)",
+)
+@click.option(
+    "--telemetry-file",
+    default=None,
+    envvar="HEADROOM_TELEMETRY_FILE",
+    help="Path to write local telemetry as JSONL (env: HEADROOM_TELEMETRY_FILE)",
 )
 @click.option(
     "--stateless",
@@ -649,7 +668,10 @@ def proxy(
     region: str,
     bedrock_region: str | None,
     bedrock_profile: str | None,
-    no_telemetry: bool,
+    no_cloud_telemetry: bool,
+    no_telemetry_deprecated: bool,
+    local_telemetry: bool | None,
+    telemetry_file: str | None,
     stateless: bool,
     embedding_server: bool,
     embedding_server_socket: str | None,
@@ -746,9 +768,17 @@ def proxy(
         "on",
     )
 
-    # Telemetry opt-out: --no-telemetry flag sets the env var
-    if no_telemetry:
-        os.environ["HEADROOM_TELEMETRY"] = "off"
+    # Cloud telemetry: --no-cloud-telemetry flag or deprecated --no-telemetry
+    if no_cloud_telemetry or no_telemetry_deprecated:
+        os.environ["HEADROOM_CLOUD_TELEMETRY"] = "off"
+
+    # Local telemetry: --local-telemetry / --no-local-telemetry flag
+    if local_telemetry is not None:
+        os.environ["HEADROOM_LOCAL_TELEMETRY"] = "on" if local_telemetry else "off"
+
+    # Telemetry file path
+    if telemetry_file:
+        os.environ["HEADROOM_TELEMETRY_FILE"] = telemetry_file
 
     if codex_wire_debug or codex_wire_debug_dir:
         os.environ["HEADROOM_CODEX_WIRE_DEBUG"] = "1"
@@ -950,16 +980,29 @@ Memory (Multi-Provider):
             "  Stateless:    YES (no filesystem writes — memory, logs, TOIN disabled)\n"
         )
 
-    from headroom.telemetry.beacon import is_telemetry_enabled
+    from headroom.telemetry.beacon import (
+        is_cloud_telemetry_enabled,
+        is_local_telemetry_enabled,
+        get_telemetry_file_path,
+        is_telemetry_enabled,
+    )
 
     # Build telemetry section for the startup banner
-    if is_telemetry_enabled():
-        telemetry_line = (
-            "  Telemetry:    ENABLED (anonymous aggregate stats)\n"
-            "                Disable: HEADROOM_TELEMETRY=off or headroom proxy --no-telemetry"
-        )
-    else:
+    if not is_telemetry_enabled():
         telemetry_line = "  Telemetry:    DISABLED"
+    else:
+        parts = []
+        if is_cloud_telemetry_enabled():
+            parts.append("CLOUD (Supabase)")
+        if is_local_telemetry_enabled():
+            tf = get_telemetry_file_path() or "(file not set)"
+            parts.append(f"LOCAL -> {tf}")
+        telemetry_mode = " + ".join(parts)
+        telemetry_line = (
+            f"  Telemetry:    {telemetry_mode}\n"
+            "                Cloud off: HEADROOM_CLOUD_TELEMETRY=off | "
+            "Local: HEADROOM_LOCAL_TELEMETRY=on"
+        )
 
     # Discover proxy extensions (third-party packages registered via the
     # `headroom.proxy_extension` entry-point group). Surfaced in the banner

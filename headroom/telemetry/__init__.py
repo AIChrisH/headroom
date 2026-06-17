@@ -51,6 +51,9 @@ TOIN (Tool Output Intelligence Network) — observation-only since PR-B5:
 
 from .beacon import (
     format_telemetry_notice,
+    get_telemetry_file_path,
+    is_cloud_telemetry_enabled,
+    is_local_telemetry_enabled,
     is_telemetry_enabled,
     is_telemetry_warn_enabled,
 )
@@ -81,6 +84,9 @@ from .toin import (
 __all__ = [
     # Beacon helpers
     "format_telemetry_notice",
+    "get_telemetry_file_path",
+    "is_cloud_telemetry_enabled",
+    "is_local_telemetry_enabled",
     "is_telemetry_enabled",
     "is_telemetry_warn_enabled",
     # Collector

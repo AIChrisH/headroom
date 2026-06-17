@@ -52,32 +52,31 @@ class TestFormatTelemetryNotice:
     """Tests for format_telemetry_notice()."""
 
     def test_returns_notice_when_telemetry_on(self, monkeypatch):
-        monkeypatch.setenv("HEADROOM_TELEMETRY", "on")
+        monkeypatch.setenv("HEADROOM_CLOUD_TELEMETRY", "on")
         monkeypatch.delenv("HEADROOM_TELEMETRY_WARN", raising=False)
         notice = format_telemetry_notice()
         assert notice != ""
-        assert "ENABLED" in notice
-        assert "HEADROOM_TELEMETRY=off" in notice
-        assert "--no-telemetry" in notice
+        assert "cloud" in notice
+        assert "HEADROOM_CLOUD_TELEMETRY=off" in notice
 
     def test_empty_when_telemetry_off(self, monkeypatch):
-        monkeypatch.setenv("HEADROOM_TELEMETRY", "off")
+        monkeypatch.setenv("HEADROOM_CLOUD_TELEMETRY", "off")
         monkeypatch.delenv("HEADROOM_TELEMETRY_WARN", raising=False)
         assert format_telemetry_notice() == ""
 
     def test_empty_when_warn_flag_off(self, monkeypatch):
-        monkeypatch.setenv("HEADROOM_TELEMETRY", "on")
+        monkeypatch.setenv("HEADROOM_CLOUD_TELEMETRY", "on")
         monkeypatch.setenv("HEADROOM_TELEMETRY_WARN", "off")
         assert format_telemetry_notice() == ""
 
     def test_prefix_is_applied(self, monkeypatch):
-        monkeypatch.setenv("HEADROOM_TELEMETRY", "on")
+        monkeypatch.setenv("HEADROOM_CLOUD_TELEMETRY", "on")
         monkeypatch.delenv("HEADROOM_TELEMETRY_WARN", raising=False)
         notice = format_telemetry_notice(prefix="  ")
         assert notice.startswith("  ")
 
     def test_no_prefix_by_default(self, monkeypatch):
-        monkeypatch.setenv("HEADROOM_TELEMETRY", "on")
+        monkeypatch.setenv("HEADROOM_CLOUD_TELEMETRY", "on")
         monkeypatch.delenv("HEADROOM_TELEMETRY_WARN", raising=False)
         notice = format_telemetry_notice()
         # Default prefix is "" so the string should start with "Telemetry"
@@ -97,6 +96,7 @@ class TestProxyCLITelemetryBanner:
         return CliRunner()
 
     def test_banner_shows_telemetry_enabled(self, runner, monkeypatch):
+        monkeypatch.delenv("HEADROOM_CLOUD_TELEMETRY", raising=False)
         monkeypatch.delenv("HEADROOM_TELEMETRY", raising=False)
 
         from headroom.cli.main import main
@@ -105,10 +105,11 @@ class TestProxyCLITelemetryBanner:
             result = runner.invoke(main, ["proxy"])
 
         assert "Telemetry:" in result.output
-        assert "ENABLED" in result.output
+        assert "CLOUD" in result.output
 
     def test_banner_shows_telemetry_disabled(self, runner, monkeypatch):
-        monkeypatch.setenv("HEADROOM_TELEMETRY", "off")
+        monkeypatch.setenv("HEADROOM_CLOUD_TELEMETRY", "off")
+        monkeypatch.delenv("HEADROOM_TELEMETRY", raising=False)
 
         from headroom.cli.main import main
 
@@ -118,7 +119,20 @@ class TestProxyCLITelemetryBanner:
         assert "Telemetry:" in result.output
         assert "DISABLED" in result.output
 
-    def test_no_telemetry_flag_disables(self, runner, monkeypatch):
+    def test_no_cloud_telemetry_flag_disables(self, runner, monkeypatch):
+        monkeypatch.delenv("HEADROOM_CLOUD_TELEMETRY", raising=False)
+        monkeypatch.delenv("HEADROOM_TELEMETRY", raising=False)
+
+        from headroom.cli.main import main
+
+        with patch("headroom.proxy.server.run_server", side_effect=SystemExit(0)):
+            result = runner.invoke(main, ["proxy", "--no-cloud-telemetry"])
+
+        assert "Telemetry:" in result.output
+        assert "DISABLED" in result.output
+
+    def test_deprecated_no_telemetry_flag_disables(self, runner, monkeypatch):
+        monkeypatch.delenv("HEADROOM_CLOUD_TELEMETRY", raising=False)
         monkeypatch.delenv("HEADROOM_TELEMETRY", raising=False)
 
         from headroom.cli.main import main
@@ -130,6 +144,7 @@ class TestProxyCLITelemetryBanner:
         assert "DISABLED" in result.output
 
     def test_banner_shows_opt_out_instructions_when_enabled(self, runner, monkeypatch):
+        monkeypatch.delenv("HEADROOM_CLOUD_TELEMETRY", raising=False)
         monkeypatch.delenv("HEADROOM_TELEMETRY", raising=False)
 
         from headroom.cli.main import main
@@ -137,7 +152,7 @@ class TestProxyCLITelemetryBanner:
         with patch("headroom.proxy.server.run_server", side_effect=SystemExit(0)):
             result = runner.invoke(main, ["proxy"])
 
-        assert "HEADROOM_TELEMETRY=off" in result.output or "--no-telemetry" in result.output
+        assert "HEADROOM_CLOUD_TELEMETRY=off" in result.output
 
     def test_banner_shows_context_tool(self, runner, monkeypatch):
         monkeypatch.setenv("HEADROOM_CONTEXT_TOOL", "lean-ctx")
@@ -160,7 +175,7 @@ class TestWrapCLITelemetryNotice:
     """_print_telemetry_notice() is called from wrap commands."""
 
     def test_print_notice_outputs_when_telemetry_on(self, monkeypatch, capsys):
-        monkeypatch.setenv("HEADROOM_TELEMETRY", "on")
+        monkeypatch.setenv("HEADROOM_CLOUD_TELEMETRY", "on")
         monkeypatch.delenv("HEADROOM_TELEMETRY_WARN", raising=False)
 
         from headroom.cli.wrap import _print_telemetry_notice
@@ -168,10 +183,10 @@ class TestWrapCLITelemetryNotice:
         _print_telemetry_notice()
         captured = capsys.readouterr()
         assert "Telemetry" in captured.out
-        assert "HEADROOM_TELEMETRY=off" in captured.out
+        assert "HEADROOM_CLOUD_TELEMETRY=off" in captured.out
 
     def test_print_notice_silent_when_telemetry_off(self, monkeypatch, capsys):
-        monkeypatch.setenv("HEADROOM_TELEMETRY", "off")
+        monkeypatch.setenv("HEADROOM_CLOUD_TELEMETRY", "off")
 
         from headroom.cli.wrap import _print_telemetry_notice
 
@@ -180,7 +195,7 @@ class TestWrapCLITelemetryNotice:
         assert captured.out == ""
 
     def test_print_notice_silent_when_warn_flag_off(self, monkeypatch, capsys):
-        monkeypatch.setenv("HEADROOM_TELEMETRY", "on")
+        monkeypatch.setenv("HEADROOM_CLOUD_TELEMETRY", "on")
         monkeypatch.setenv("HEADROOM_TELEMETRY_WARN", "off")
 
         from headroom.cli.wrap import _print_telemetry_notice
@@ -202,6 +217,7 @@ class TestStatsEndpointTelemetryFlag:
     pytest.importorskip("fastapi")
 
     async def test_stats_includes_anon_telemetry_shipping_true(self, monkeypatch):
+        monkeypatch.delenv("HEADROOM_CLOUD_TELEMETRY", raising=False)
         monkeypatch.delenv("HEADROOM_TELEMETRY", raising=False)
         from headroom.proxy.server import ProxyConfig, create_app
 
@@ -222,9 +238,12 @@ class TestStatsEndpointTelemetryFlag:
         data = resp.json()
         assert "anon_telemetry_shipping" in data
         assert data["anon_telemetry_shipping"] is True
+        assert "local_telemetry_enabled" in data
+        assert data["local_telemetry_enabled"] is False
 
     async def test_stats_includes_anon_telemetry_shipping_false(self, monkeypatch):
-        monkeypatch.setenv("HEADROOM_TELEMETRY", "off")
+        monkeypatch.setenv("HEADROOM_CLOUD_TELEMETRY", "off")
+        monkeypatch.delenv("HEADROOM_TELEMETRY", raising=False)
         from headroom.proxy.server import ProxyConfig, create_app
 
         app = create_app(
@@ -261,6 +280,21 @@ class TestTelemetryModuleExports:
 
     def test_is_telemetry_enabled_exported(self):
         from headroom.telemetry import is_telemetry_enabled as fn
+
+        assert callable(fn)
+
+    def test_is_cloud_telemetry_enabled_exported(self):
+        from headroom.telemetry import is_cloud_telemetry_enabled as fn
+
+        assert callable(fn)
+
+    def test_is_local_telemetry_enabled_exported(self):
+        from headroom.telemetry import is_local_telemetry_enabled as fn
+
+        assert callable(fn)
+
+    def test_get_telemetry_file_path_exported(self):
+        from headroom.telemetry import get_telemetry_file_path as fn
 
         assert callable(fn)
 

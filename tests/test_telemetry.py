@@ -577,18 +577,35 @@ class TestGlobalTelemetryCollector:
         assert collector._config.enabled is False
 
     @pytest.mark.parametrize("off_value", ["off", "false", "0", "no", "disable", "disabled"])
-    def test_headroom_telemetry_off_disables_collector(self, monkeypatch, off_value):
-        """HEADROOM_TELEMETRY=off (and other documented opt-out values) disables
-        the collector — closes #390.
+    def test_headroom_cloud_telemetry_off_disables_beacon(self, monkeypatch, off_value):
+        """HEADROOM_CLOUD_TELEMETRY=off disables the cloud sink.
 
-        Pre-#390 the collector only honoured HEADROOM_TELEMETRY_DISABLED, which
-        is undocumented. Users following the docs set HEADROOM_TELEMETRY=off and
-        watched /v1/telemetry continue to report enabled=true. The collector now
-        consults `is_telemetry_enabled()` (the same predicate the Supabase beacon
-        uses), so both env vars take effect.
+        When local telemetry is also off (default), the beacon should not start.
+        """
+        monkeypatch.delenv("HEADROOM_TELEMETRY_DISABLED", raising=False)
+        monkeypatch.delenv("HEADROOM_TELEMETRY", raising=False)
+        monkeypatch.setenv("HEADROOM_CLOUD_TELEMETRY", off_value)
+        monkeypatch.delenv("HEADROOM_LOCAL_TELEMETRY", raising=False)
+
+        from headroom.telemetry.beacon import is_telemetry_enabled
+
+        assert not is_telemetry_enabled(), (
+            f"HEADROOM_CLOUD_TELEMETRY={off_value!r} with local off "
+            "must disable the beacon"
+        )
+
+    @pytest.mark.parametrize("off_value", ["off", "false", "0", "no", "disable", "disabled"])
+    def test_headroom_telemetry_off_disables_collector(self, monkeypatch, off_value):
+        """HEADROOM_CLOUD_TELEMETRY=off (legacy opt-out via HEADROOM_TELEMETRY)
+        disables the collector when local is also off — closes #390.
+
+        The collector consults is_telemetry_enabled() which returns False
+        when both cloud and local are off.
         """
         reset_telemetry_collector()
         monkeypatch.delenv("HEADROOM_TELEMETRY_DISABLED", raising=False)
+        monkeypatch.delenv("HEADROOM_CLOUD_TELEMETRY", raising=False)
+        monkeypatch.delenv("HEADROOM_LOCAL_TELEMETRY", raising=False)
         monkeypatch.setenv("HEADROOM_TELEMETRY", off_value)
 
         collector = get_telemetry_collector()
@@ -604,7 +621,8 @@ class TestGlobalTelemetryCollector:
         """Sanity check: the explicit on/unset path leaves the collector enabled."""
         reset_telemetry_collector()
         monkeypatch.delenv("HEADROOM_TELEMETRY_DISABLED", raising=False)
-        monkeypatch.setenv("HEADROOM_TELEMETRY", "on")
+        monkeypatch.delenv("HEADROOM_LOCAL_TELEMETRY", raising=False)
+        monkeypatch.setenv("HEADROOM_CLOUD_TELEMETRY", "on")
 
         collector = get_telemetry_collector()
 

@@ -161,7 +161,12 @@ from headroom.subscription.tracker import (
     get_subscription_tracker,
 )
 from headroom.telemetry import get_telemetry_collector
-from headroom.telemetry.beacon import is_telemetry_enabled
+from headroom.telemetry.beacon import (
+    is_cloud_telemetry_enabled,
+    is_local_telemetry_enabled,
+    get_telemetry_file_path,
+    is_telemetry_enabled,
+)
 from headroom.telemetry.toin import get_toin
 from headroom.transforms import (
     CacheAligner,
@@ -1360,10 +1365,14 @@ class HeadroomProxy(
 
         # Log anonymous telemetry status so operators can see it in the log stream
         if is_telemetry_enabled():
-            logger.info(
-                "Anonymous telemetry: ENABLED (aggregate stats only — no prompts or content). "
-                "Opt out: HEADROOM_TELEMETRY=off or --no-telemetry"
-            )
+            if is_cloud_telemetry_enabled():
+                logger.info(
+                    "Anonymous telemetry: CLOUD ENABLED (aggregate stats only). "
+                    "Opt out: HEADROOM_CLOUD_TELEMETRY=off or --no-cloud-telemetry"
+                )
+            if is_local_telemetry_enabled():
+                tf = get_telemetry_file_path() or "(no file set)"
+                logger.info("Anonymous telemetry: LOCAL ENABLED -> %s", tf)
         else:
             logger.info("Anonymous telemetry: DISABLED")
 
@@ -2686,7 +2695,9 @@ def create_app(config: ProxyConfig | None = None) -> FastAPI:
                 "ccr_retrievals": compression_stats.get("total_retrievals", 0),
             },
             "compression_cache": compression_cache_stats,
-            "anon_telemetry_shipping": is_telemetry_enabled(),
+            "anon_telemetry_shipping": is_cloud_telemetry_enabled(),
+            "local_telemetry_enabled": is_local_telemetry_enabled(),
+            "local_telemetry_file": get_telemetry_file_path(),
             "telemetry": {
                 "enabled": telemetry_stats.get("enabled", False),
                 "total_compressions": telemetry_stats.get("total_compressions", 0),

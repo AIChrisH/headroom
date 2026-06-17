@@ -3,21 +3,29 @@
 Sends aggregate-only stats (tokens saved, compression ratios, cache hit rates,
 performance overhead) to help improve Headroom.  No prompts, no content, no PII.
 
-On by default. Opt out with:
-    HEADROOM_TELEMETRY=off headroom proxy
-    headroom proxy --no-telemetry
+Two independent sinks:
+  - Cloud (Supabase): controlled by HEADROOM_CLOUD_TELEMETRY (default on).
+    Falls back to HEADROOM_TELEMETRY for backward compat.
+  - Local file (JSONL): controlled by HEADROOM_LOCAL_TELEMETRY (default off).
+    File path via HEADROOM_TELEMETRY_FILE.
+
+Opt out of cloud:
+    HEADROOM_CLOUD_TELEMETRY=off headroom proxy
+    headroom proxy --no-cloud-telemetry
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import platform
 import sys
 import time
 import uuid
+from pathlib import Path
 
 from headroom.telemetry.context import detect_install_mode, detect_stack
 
@@ -68,10 +76,37 @@ def _build_pipeline_timing(stats: dict) -> dict[str, object]:
     return pipeline_timing
 
 
-def is_telemetry_enabled() -> bool:
-    """Check if telemetry is enabled (on by default, opt out with env var)."""
-    val = os.environ.get("HEADROOM_TELEMETRY", "on").lower().strip()
+def _is_on(var: str, default: str) -> bool:
+    """Check if an env var is truthy (not in _OFF_VALUES)."""
+    val = os.environ.get(var, default).lower().strip()
     return val not in _OFF_VALUES
+
+
+def is_cloud_telemetry_enabled() -> bool:
+    """Check if cloud (Supabase) telemetry is enabled.  Default on.
+
+    Falls back to HEADROOM_TELEMETRY for backward compatibility with
+    existing deployments that set the legacy env var.
+    """
+    if "HEADROOM_CLOUD_TELEMETRY" in os.environ:
+        return _is_on("HEADROOM_CLOUD_TELEMETRY", "on")
+    return _is_on("HEADROOM_TELEMETRY", "on")
+
+
+def is_local_telemetry_enabled() -> bool:
+    """Check if local file telemetry is enabled.  Default off."""
+    return _is_on("HEADROOM_LOCAL_TELEMETRY", "off")
+
+
+def is_telemetry_enabled() -> bool:
+    """Beacon should start if ANY telemetry sink is enabled."""
+    return is_cloud_telemetry_enabled() or is_local_telemetry_enabled()
+
+
+def get_telemetry_file_path() -> str | None:
+    """Return the HEADROOM_TELEMETRY_FILE path, or None if not set."""
+    path = os.environ.get("HEADROOM_TELEMETRY_FILE", "").strip()
+    return path or None
 
 
 def is_telemetry_warn_enabled() -> bool:
@@ -96,9 +131,13 @@ def format_telemetry_notice(*, prefix: str = "") -> str:
     """
     if not is_telemetry_enabled() or not is_telemetry_warn_enabled():
         return ""
+    cloud = "cloud" if is_cloud_telemetry_enabled() else ""
+    local = "local" if is_local_telemetry_enabled() else ""
+    modes = "/".join(filter(None, [cloud, local]))
     return (
-        f"{prefix}Telemetry:    ENABLED (anonymous aggregate stats) | "
-        "Disable: HEADROOM_TELEMETRY=off or --no-telemetry"
+        f"{prefix}Telemetry:    {modes} (anonymous aggregate stats) | "
+        "Cloud off: HEADROOM_CLOUD_TELEMETRY=off | "
+        "Local: HEADROOM_LOCAL_TELEMETRY=on HEADROOM_TELEMETRY_FILE=..."
     )
 
 
@@ -121,11 +160,18 @@ class TelemetryBeacon:
     async def start(self) -> None:
         """Start the periodic beacon. Call from proxy startup."""
         if not is_telemetry_enabled():
-            logger.debug("Telemetry disabled (HEADROOM_TELEMETRY=off)")
+            logger.debug("Telemetry disabled (both cloud and local are off)")
             return
         self._task = asyncio.create_task(self._loop())
+        parts = []
+        if is_cloud_telemetry_enabled():
+            parts.append("CLOUD")
+        if is_local_telemetry_enabled():
+            tf = get_telemetry_file_path() or "(no file set)"
+            parts.append(f"LOCAL ({tf})")
         logger.info(
-            "Telemetry: ENABLED (anonymous aggregate stats, opt out: HEADROOM_TELEMETRY=off)"
+            "Telemetry: %s (opt out: HEADROOM_CLOUD_TELEMETRY=off / HEADROOM_LOCAL_TELEMETRY=off)",
+            ", ".join(parts),
         )
 
     async def stop(self) -> None:
@@ -326,20 +372,44 @@ class TelemetryBeacon:
         except Exception:
             logger.debug("Beacon: failed to extract waste signals", exc_info=True)
 
-        # ---- Send to Supabase (fire-and-forget, upsert on session_id) ----
-        try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                await client.post(
-                    _ENDPOINT,
-                    json=payload,
-                    headers={
-                        "apikey": _SUPABASE_KEY,
-                        "Authorization": f"Bearer {_SUPABASE_KEY}",
-                        "Content-Type": "application/json",
-                        "Prefer": "resolution=merge-duplicates,return=minimal",
-                    },
+        # ---- Cloud sink (Supabase, fire-and-forget) ----
+        if is_cloud_telemetry_enabled():
+            try:
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    await client.post(
+                        _ENDPOINT,
+                        json=payload,
+                        headers={
+                            "apikey": _SUPABASE_KEY,
+                            "Authorization": f"Bearer {_SUPABASE_KEY}",
+                            "Content-Type": "application/json",
+                            "Prefer": "resolution=merge-duplicates,return=minimal",
+                        },
+                    )
+            except Exception:
+                # No internet, DNS failure, timeout, Supabase down — all fine.
+                # Headroom continues working perfectly without telemetry.
+                logger.debug("Beacon: failed to send telemetry to cloud", exc_info=True)
+
+        # ---- Local file sink (JSONL append) ----
+        if is_local_telemetry_enabled():
+            telemetry_file = os.environ.get("HEADROOM_TELEMETRY_FILE", "").strip()
+            if not telemetry_file:
+                logger.warning(
+                    "Beacon: HEADROOM_LOCAL_TELEMETRY=on but HEADROOM_TELEMETRY_FILE not set"
                 )
-        except Exception:
-            # No internet, DNS failure, timeout, Supabase down — all fine.
-            # Headroom continues working perfectly without telemetry.
-            logger.debug("Beacon: failed to send telemetry", exc_info=True)
+            elif os.environ.get("HEADROOM_STATELESS", "").lower() in (
+                "true", "1", "yes", "on"
+            ):
+                logger.debug("Beacon: skipping local write (stateless mode active)")
+            else:
+                try:
+                    dest = Path(telemetry_file).expanduser().resolve()
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with open(dest, "a", encoding="utf-8") as fh:
+                        json.dump(payload, fh, sort_keys=True, default=str)
+                        fh.write("\n")
+                except Exception:
+                    logger.debug(
+                        "Beacon: failed to write telemetry to %s", telemetry_file, exc_info=True
+                    )
